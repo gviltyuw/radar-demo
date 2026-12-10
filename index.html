@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Інтерактивна 3D радіолокація</title>
+<style>
+:root{color-scheme:dark;--bg:#071321;--panel:#102238;--line:#25415d;--text:#e8f2ff;--muted:#9bb1c9;--cyan:#39c5e8;--yellow:#ffc857}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#071321,#0b1b2d);color:var(--text);font:16px/1.4 system-ui,Segoe UI,Arial,sans-serif;padding:16px}
+main{max-width:1100px;margin:auto;display:grid;gap:14px}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:clamp(20px,3vw,30px);margin:0}.sub,.hint{color:var(--muted);font-size:13px}
+.pill{border:1px solid #28617b;color:#8be7ff;border-radius:99px;padding:5px 11px;font-size:12px}
+.grid{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.panel{background:rgba(16,34,56,.94);border:1px solid var(--line);border-radius:15px;padding:14px;min-width:0}
+.panel h2{font-size:16px;margin:0 0 10px}.canvaswrap{width:100%;overflow:hidden;border-radius:10px;background:#081827}canvas{display:block;width:100%;height:auto;touch-action:none}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.metric{background:#0a1a2b;border:1px solid #1d3852;border-radius:10px;padding:10px;min-width:0}.metric span{display:block;color:var(--muted);font-size:12px}.metric strong{font-size:clamp(18px,2.7vw,26px);font-variant-numeric:tabular-nums}
+label{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin:12px 0 5px}input{width:100%;accent-color:var(--cyan)}.formula{font:14px/1.9 ui-monospace,Consolas,monospace;color:#cfe8ff}.buttons{display:flex;gap:8px;flex-wrap:wrap}button{background:#173653;border:1px solid #376083;color:var(--text);padding:9px 13px;border-radius:9px;cursor:pointer}button:hover{background:#21496d}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body>
+<main>
+ <header class="head"><div><h1>Радіолокація — визначення координат цілі</h1><div class="sub">Перетягни жовту ціль на радарі. Параметри та координати оновлюються автоматично.</div></div><span class="pill">ІНТЕРАКТИВНА МОДЕЛЬ</span></header>
+ <section class="grid">
+  <div class="panel">
+   <h2>Радар — вигляд зверху</h2>
+   <div class="canvaswrap"><canvas id="radar" width="720" height="470"></canvas></div>
+   <div class="hint">Північ — угорі · азимут відраховується від Півночі за годинниковою стрілкою · максимальна дальність 1000 м</div>
+  </div>
+  <div class="panel">
+   <h2>Параметри цілі</h2>
+   <div class="metrics">
+    <div class="metric"><span>Азимут α</span><strong id="az">45°</strong></div>
+    <div class="metric"><span>Кут місця ε</span><strong id="el">30°</strong></div>
+    <div class="metric"><span>Відстань R</span><strong id="range">500 м</strong></div>
+   </div>
+   <label for="elev"><span>Кут місця ε</span><b id="elevval">30°</b></label>
+   <input id="elev" type="range" min="-10" max="90" value="30" step="1">
+   <label for="dist"><span>Похила відстань R</span><b id="distval">500 м</b></label>
+   <input id="dist" type="range" min="0" max="1000" value="500" step="5">
+   <div style="height:14px"></div><h2>Просторові координати</h2>
+   <div class="metrics">
+    <div class="metric"><span>X — Схід</span><strong id="x">306</strong><span>метрів</span></div>
+    <div class="metric"><span>Y — Північ</span><strong id="y">306</strong><span>метрів</span></div>
+    <div class="metric"><span>Z — Висота</span><strong id="z">250</strong><span>метрів</span></div>
+   </div>
+   <div style="height:14px"></div><h2>Формули</h2>
+   <div class="formula">X = R · cos(ε) · sin(α)<br>Y = R · cos(ε) · cos(α)<br>Z = R · sin(ε)</div>
+   <div class="hint">R — похила відстань від радара до цілі. У цій моделі X спрямована на Схід, Y — на Північ, Z — вертикально вгору.</div>
+  </div>
+ </section>
+ <section class="panel">
+  <div class="head"><h2>Схема положення цілі у просторі</h2><span class="hint">Схематична проєкція</span></div>
+  <div class="canvaswrap"><canvas id="space" width="1000" height="330"></canvas></div>
+ </section>
+ <div class="buttons"><button id="reset">↺ Початкове положення</button><button id="random">Випадкова ціль</button></div>
+ <div class="hint">Навчальна модель. Значення координат обчислюються з азимута, кута місця та похилої відстані.</div>
+</main>
+<script>
+(()=> {
+ const $=id=>document.getElementById(id),radar=$('radar'),rc=radar.getContext('2d'),space=$('space'),sc=space.getContext('2d');
+ let az=45,el=30,R=500,drag=false;
+ const css=(v)=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+ function drawRadar(){
+  const w=720,h=470,cx=360,cy=235,rad=190;
+  rc.clearRect(0,0,w,h);rc.fillStyle='#081827';rc.fillRect(0,0,w,h);
+  rc.strokeStyle='#24415b';rc.lineWidth=1;
+  for(let i=1;i<=4;i++){rc.beginPath();rc.arc(cx,cy,rad*i/4,0,Math.PI*2);rc.stroke()}
+  rc.setLineDash([5,6]);rc.beginPath();rc.moveTo(cx,22);rc.lineTo(cx,448);rc.moveTo(105,cy);rc.lineTo(615,cy);rc.stroke();rc.setLineDash([]);
+  rc.fillStyle='#9bb1c9';rc.font='14px system-ui';rc.fillText('Пн',cx+9,20);rc.fillText('Пд',cx+9,462);rc.fillText('Сх',625,cy-8);rc.fillText('Зх',76,cy-8);
+  for(let i=1;i<=4;i++)rc.fillText((i*250)+' м',cx+rad*i/4+5,cy-7);
+  const a=az*Math.PI/180,d=R/1000*rad,px=cx+Math.sin(a)*d,py=cy-Math.cos(a)*d;
+  rc.strokeStyle='#ffc857';rc.lineWidth=2.5;rc.beginPath();rc.moveTo(cx,cy);rc.lineTo(px,py);rc.stroke();
+  rc.fillStyle='#39c5e8';rc.beginPath();rc.arc(cx,cy,9,0,Math.PI*2);rc.fill();
+  rc.fillStyle='#ffc857';rc.beginPath();rc.arc(px,py,12,0,Math.PI*2);rc.fill();rc.strokeStyle='#fff';rc.lineWidth=2;rc.stroke();
+  rc.fillStyle='#fff';rc.font='bold 14px system-ui';rc.fillText('РАДАР',cx+13,cy+23);rc.fillText('ЦІЛЬ',Math.min(px+16,660),Math.max(py-15,18));
+ }
+ function project(x,y,z){return [150+(x-y)*.46,260-(x+y)*.23-z*.34]}
+ function drawSpace(){
+  sc.clearRect(0,0,1000,330);sc.fillStyle='#081827';sc.fillRect(0,0,1000,330);
+  const origin=project(0,0,0),axes=[[[850,0,0],'X — Схід'],[[0,850,0],'Y — Північ'],[[0,0,650],'Z — Висота']];
+  sc.font='16px system-ui';sc.lineWidth=2;
+  axes.forEach(([v,t])=>{const p=project(...v);sc.strokeStyle='#45627c';sc.beginPath();sc.moveTo(...origin);sc.lineTo(...p);sc.stroke();sc.fillStyle='#d8e8f8';sc.fillText(t,p[0]+8,p[1])});
+  const a=az*Math.PI/180,e=el*Math.PI/180,x=R*Math.cos(e)*Math.sin(a),y=R*Math.cos(e)*Math.cos(a),z=R*Math.sin(e),p=project(x,y,z),base=project(x,y,0);
+  sc.setLineDash([6,5]);sc.strokeStyle='#39c5e8';sc.beginPath();sc.moveTo(...base);sc.lineTo(...p);sc.stroke();sc.setLineDash([]);
+  sc.strokeStyle='#ffc857';sc.lineWidth=3;sc.beginPath();sc.moveTo(...origin);sc.lineTo(...p);sc.stroke();
+  sc.fillStyle='#39c5e8';sc.beginPath();sc.arc(...origin,7,0,Math.PI*2);sc.fill();
+  sc.fillStyle='#ffc857';sc.beginPath();sc.arc(...p,10,0,Math.PI*2);sc.fill();
+  sc.fillStyle='#fff';sc.fillText('Ціль',p[0]+15,p[1]-12);sc.fillStyle='#9bb1c9';sc.fillText('Проєкція на горизонтальну площину',base[0]+10,base[1]+22);
+ }
+ function update(){
+  const a=az*Math.PI/180,e=el*Math.PI/180,x=R*Math.cos(e)*Math.sin(a),y=R*Math.cos(e)*Math.cos(a),z=R*Math.sin(e);
+  $('az').textContent=Math.round(az)+'°';$('el').textContent=Math.round(el)+'°';$('range').textContent=Math.round(R)+' м';
+  $('x').textContent=Math.round(x);$('y').textContent=Math.round(y);$('z').textContent=Math.round(z);
+  $('elev').value=el;$('dist').value=R;$('elevval').textContent=Math.round(el)+'°';$('distval').textContent=Math.round(R)+' м';
+  drawRadar();drawSpace();
+ }
+ function move(ev){
+  const b=radar.getBoundingClientRect(),x=(ev.clientX-b.left)*720/b.width-360,y=(ev.clientY-b.top)*470/b.height-235;
+  R=Math.min(1000,Math.round(Math.hypot(x,y)/190*1000));az=(Math.atan2(x,-y)*180/Math.PI+360)%360;update();
+ }
+ radar.addEventListener('pointerdown',ev=>{drag=true;radar.setPointerCapture(ev.pointerId);move(ev)});
+ radar.addEventListener('pointermove',ev=>{if(drag)move(ev)});
+ radar.addEventListener('pointerup',()=>drag=false);radar.addEventListener('pointercancel',()=>drag=false);
+ $('elev').addEventListener('input',e=>{el=+e.target.value;update()});
+ $('dist').addEventListener('input',e=>{R=+e.target.value;update()});
+ $('reset').addEventListener('click',()=>{az=45;el=30;R=500;update()});
+ $('random').addEventListener('click',()=>{az=Math.random()*360;el=Math.round(Math.random()*90);R=Math.round(100+Math.random()*900);update()});
+ update();
+})();
+</script>
+</body></html>
